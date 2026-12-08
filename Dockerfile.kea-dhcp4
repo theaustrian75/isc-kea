@@ -14,8 +14,8 @@ ENV KEA_ROLE=kea-dhcp4 \
     TZ=UTC \
     SKIP_CONFIG_TEST=false
 
-# shadow >= 4.19 rejects usermod -u when that number is already a UID or a GID.
-# Alpine's users group is 100, so rewrite passwd instead of calling usermod.
+# busybox post-upgrade creates an unused klogd account at the first system
+# UID/GID (100/101), which crowds out the service account.
 RUN apk upgrade --no-cache \
     && apk add --no-cache \
         kea-dhcp4 \
@@ -25,16 +25,17 @@ RUN apk upgrade --no-cache \
         tzdata \
         util-linux \
     && apk add --no-cache --virtual .account-tools shadow \
+    && if awk -F: '$1 == "klogd"' /etc/passwd | grep -q klogd; then \
+         deluser klogd; \
+       fi \
+    && if awk -F: '$1 == "klogd"' /etc/group | grep -q klogd; then \
+         delgroup klogd; \
+       fi \
     && if ! awk -F: -v gid="${KEA_GID}" '$3 == gid { found = 1 } END { exit !found }' /etc/group; then \
          groupmod -g "${KEA_GID}" kea; \
        fi \
     && if [ "$(id -u kea)" != "${KEA_UID}" ]; then \
-         if awk -F: -v uid="${KEA_UID}" '$3 == uid { found = 1 } END { exit !found }' /etc/passwd; then \
-           echo "UID ${KEA_UID} is already assigned" >&2; \
-           exit 1; \
-         fi; \
-         awk -F: -v user="kea" -v uid="${KEA_UID}" 'BEGIN { OFS = ":" } $1 == user { $3 = uid } { print }' /etc/passwd > /tmp/passwd; \
-         cat /tmp/passwd > /etc/passwd; \
+         usermod -u "${KEA_UID}" kea; \
        fi \
     && if [ "$(id -g kea)" != "${KEA_GID}" ]; then \
          usermod -g "${KEA_GID}" kea; \
