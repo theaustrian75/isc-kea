@@ -14,7 +14,8 @@ ENV KEA_ROLE=kea-dhcp4 \
     TZ=UTC \
     SKIP_CONFIG_TEST=false
 
-# shadow >= 4.19 errors if usermod sets a UID or GID the account already has.
+# shadow >= 4.19 rejects usermod -u when that number is already a UID or a GID.
+# Alpine's users group is 100, so rewrite passwd instead of calling usermod.
 RUN apk upgrade --no-cache \
     && apk add --no-cache \
         kea-dhcp4 \
@@ -28,7 +29,12 @@ RUN apk upgrade --no-cache \
          groupmod -g "${KEA_GID}" kea; \
        fi \
     && if [ "$(id -u kea)" != "${KEA_UID}" ]; then \
-         usermod -u "${KEA_UID}" kea; \
+         if awk -F: -v uid="${KEA_UID}" '$3 == uid { found = 1 } END { exit !found }' /etc/passwd; then \
+           echo "UID ${KEA_UID} is already assigned" >&2; \
+           exit 1; \
+         fi; \
+         awk -F: -v user="kea" -v uid="${KEA_UID}" 'BEGIN { OFS = ":" } $1 == user { $3 = uid } { print }' /etc/passwd > /tmp/passwd; \
+         cat /tmp/passwd > /etc/passwd; \
        fi \
     && if [ "$(id -g kea)" != "${KEA_GID}" ]; then \
          usermod -g "${KEA_GID}" kea; \
